@@ -6,16 +6,17 @@ import time
 from datetime import timedelta
 from typing import Any, Callable
 
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QMainWindow, QMenu, QStackedWidget, QSystemTrayIcon, QVBoxLayout,
                                QWidget)
 
 from .. import APP_NAME, events, firmware
 from ..session import DeviceState, UiRelay, Worker, human
 from . import theme
-from .widgets import button, label, muted, scroll
+from .widgets import Form, button, label, muted, scroll
 
 log = logging.getLogger("picodesk.ui")
+AUTOLOCK = 5  # minutes sans geste avant d'oublier les codes, sauf autre choix dans la page Application
 
 
 class Page(QWidget):
@@ -51,12 +52,33 @@ class Page(QWidget):
         self.win.run(fn, ok, done, **kw)
 
 
+class Gestures(QObject):
+    """Heure du dernier geste dans PicoDesk. Écoute les fenêtres, et non l'application entière : bien moins d'événements passent par ici."""
+    KINDS = {QEvent.KeyPress, QEvent.MouseMove, QEvent.MouseButtonPress, QEvent.Wheel, QEvent.TouchBegin}
+
+    def __init__(self, parent: QObject):
+        super().__init__(parent)
+        self.at = time.monotonic()
+        QApplication.instance().focusWindowChanged.connect(self.follow)
+
+    def follow(self, w) -> None:
+        if w:
+            w.installEventFilter(self)  # sans effet double si cette fenêtre est déjà suivie
+
+    def eventFilter(self, w, e) -> bool:
+        if e.type() in self.KINDS:
+            self.at = time.monotonic()
+        return False
+
+
 class Window(QMainWindow):
     def __init__(self, settings: QSettings):
         super().__init__()
         self.settings = settings
         self.state: DeviceState | None = None
         self.busy = 0
+        self.gestures = Gestures(self)
+        self.fido_pin: str | None = None
         self.setWindowTitle(APP_NAME)
         self.resize(1180, 800)
         self.setMinimumSize(900, 600)
@@ -223,6 +245,7 @@ class Window(QMainWindow):
             self.shield.show()
             self.shield.raise_()
         elif self.busy == 0:
+            self.gestures.at = time.monotonic()  # une longue opération n'est pas une absence
             QApplication.restoreOverrideCursor()
             self.shield.hide()
 
@@ -263,7 +286,27 @@ class Window(QMainWindow):
     def _waiting(self, on: bool) -> None:
         self.banner.setVisible(on)
 
+    def _autolock(self) -> None:
+        """Oublie les codes après un temps sans geste, y compris fenêtre fermée en arrière-plan."""
+        minutes, d = self.settings.value("autolock", AUTOLOCK, int), self.worker.device
+        if not minutes or self.busy or time.monotonic() - self.gestures.at < minutes * 60 or not (self.fido_pin or d and d.secrets):
+            return
+        self.gestures.at = time.monotonic()
+        self.fido_pin = None
+        for key in ("passkeys", "hsm", "pgp", "piv", "accounts"):
+            self.pages[key].reset()
+        # Un formulaire ouvert peut contenir un code. Un simple affichage reste : ce sont peut-être les 24 mots, en cours de copie sur papier.
+        if isinstance(form := QApplication.activeModalWidget(), Form):
+            form.reject()
+
+        def forget(d):
+            for name in list(d.secrets):
+                d.lock(name)
+        self.run(forget, lambda _: self.pages[self.current].refresh(), background=True, quiet=True)
+        self.notify("Clé verrouillée : PicoDesk a oublié vos codes après un temps sans activité.")
+
     def _tick(self) -> None:
+        self._autolock()
         st = self.state
         if st:
             name = st.info.product_name if st.info else "Clé connectée"

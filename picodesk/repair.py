@@ -91,8 +91,9 @@ def rebuild(files: Files, chip_key: bytes, serial: bytes, pin: str, code: bytes)
     files.put(SEED_LOCKED, b"")
 
 
-def repair(recovery: Path, port: str, platform: str, pin: str, log: Callable[[str], None], progress: Callable[[int], None] = lambda p: None) -> Path:
-    """Répare la carte en mode BOOT. Rend le dossier où sont rangés le code et la copie chiffrée faite avant l'écriture."""
+def repair(recovery: Path, port: str, platform: str, pin: str, passphrase: str, log: Callable[[str], None],
+           progress: Callable[[int], None] = lambda p: None) -> Path:
+    """Répare la carte en mode BOOT. Rend la copie faite avant l'écriture : `passphrase` la chiffre, avec le code du verrou dedans."""
     words = recovery.read_text("utf-8")
     code = mnemonic.decode(words)
     with espcard.board(port, platform, log, progress) as b:
@@ -104,15 +105,13 @@ def repair(recovery: Path, port: str, platform: str, pin: str, log: Callable[[st
         files = Files(flash[at:at + n])
         rebuild(files, b.fuses(0x9C + 32 * 3, 32), b.fuses(0x44, 8), pin, code)
         # Tout est vérifié. La copie de la carte part sur le disque avant la première écriture.
-        safe = recovery.with_name(time.strftime("reparation-%Y%m%d-%H%M%S"))
-        safe.mkdir()
-        copy = safe / "avant.picodesk-carte"
-        info = {"chip": platform, "mac": b.mac, "size": b.size, "saved": int(time.time())}
-        with open(copy, "wb") as f:
-            f.write(espcard.seal(info, flash, words))
+        copy = recovery.with_name(time.strftime("avant-reparation-%Y%m%d-%H%M%S.picodesk-carte"))
+        info = {"chip": platform, "mac": b.mac, "size": b.size, "saved": int(time.time()), "code": words}
+        with open(copy, "xb") as f:
+            f.write(espcard.seal(info, flash, passphrase))
             f.flush()
             os.fsync(f.fileno())
-        if espcard.unseal(copy.read_bytes(), words) != (info, flash):
+        if espcard.unseal(copy.read_bytes(), passphrase) != (info, flash):
             raise DeviceError("La copie de la carte est illisible sur ce disque. Rien n'a été écrit.")
         new = bytes(files.zone)
         # Le secteur qui rend la graine passe d'abord : une coupure entre deux laisse les deux enregistrements, jamais aucun.
@@ -121,6 +120,6 @@ def repair(recovery: Path, port: str, platform: str, pin: str, log: Callable[[st
         for i in dirty:
             b.patch(at + i * SECTOR, new[i * SECTOR:(i + 1) * SECTOR])
         if b.read() != flash[:at] + new + flash[at + n:]:
-            raise DeviceError(f"La carte relue n'est pas conforme. Une copie d'avant l'opération est dans {safe}.")
-    recovery.replace(safe / recovery.name)
-    return safe
+            raise DeviceError(f"La carte relue n'est pas conforme. Une copie d'avant l'opération est ici : {copy}")
+    recovery.unlink()  # la clé ne s'en sert plus ; la copie chiffrée le garde
+    return copy

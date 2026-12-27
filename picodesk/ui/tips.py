@@ -285,6 +285,7 @@ TIPS: dict[str, dict[str, str]] = {
     "app": {
         "Interface": "Gardez « Automatique », sauf si la clé est mal détectée.",
         "Clés trouvées": "Cliquez sur une clé pour l'utiliser, si plusieurs sont branchées.",
+        "Verrouillage automatique": "Protège une session laissée ouverte. Il faudra ressaisir le PIN ensuite.",
         "Identités USB": "À remplir si vous avez donné à la clé un VID:PID que PicoDesk ne connaît pas.",
         "Rechercher à nouveau": "Relance la détection de la clé.",
         "Afficher une bulle d'aide au survol des boutons et des réglages": "Décochez pour ne plus voir les bulles comme celle-ci. Effet immédiat.",

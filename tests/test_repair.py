@@ -1,4 +1,5 @@
 """Réparation d'une clé verrouillée par le défaut de Pico FIDO d'avant la version 8.4."""
+import contextlib
 import datetime
 import hashlib
 import hmac
@@ -12,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 from fido2.ctap import CtapError
-from test_espcard import CHIP, card, make, quiet  # noqa: F401
+from test_espcard import CHIP, PHRASE, card, make, quiet  # noqa: F401
 
 from picodesk import espcard, fido, mnemonic, repair
 from picodesk.fido import Fido
@@ -88,16 +89,58 @@ def test_repair_on_board(card, tmp_path):  # noqa: F811
     words.write_text(mnemonic.encode(code), "utf-8")
     port = card(flash, serial=SERIAL, key3=KEY)
     with pytest.raises(DeviceError, match="PIN incorrect"):
-        repair.repair(words, port, CHIP, "0000", quiet["log"])
+        repair.repair(words, port, CHIP, "0000", PHRASE, quiet["log"])
     assert flash.read_bytes() == raw and words.exists() and len(list(words.parent.iterdir())) == 1
     with espcard.board(port, CHIP, stay=True) as b:
         assert (b.fuses(0x44, 8), b.fuses(0xFC, 32)) == (SERIAL, KEY)
-    safe = repair.repair(words, port, CHIP, PIN, quiet["log"])
+    copy = repair.repair(words, port, CHIP, PIN, PHRASE, quiet["log"])
     now = flash.read_bytes()
     assert now[:0x100000] == raw[:0x100000] and now[0x180000:] == raw[0x180000:]
     old, new = repair.Files(before), repair.Files(now[0x100000:0x180000])
     assert all(new.get(i) == old.get(i) for i in old.at)
-    assert not words.exists() and espcard.unseal((safe / "avant.picodesk-carte").read_bytes(), mnemonic.encode(code))[1] == raw
+    assert not words.exists() and espcard.unseal(copy.read_bytes(), PHRASE)[1] == raw
+
+
+def test_copy_does_not_give_its_code_away(tmp_path, monkeypatch):
+    """Même réparation, sur une carte simulée : après elle, le code du verrou ne traîne plus en clair sur le disque."""
+    before, bad, code = broken()
+    raw = bytearray(make(b"\xe9" + os.urandom(0x7000)).ljust(2 << 20, b"\xff"))
+    raw[0x100000:0x180000] = bad
+
+    class Fake:
+        mac, size, secure_boot, digests, broken = "aa", len(raw), False, set(), False
+
+        def read(self):
+            return bytes(raw)
+
+        def fuses(self, at, n):
+            return SERIAL if at == 0x44 else KEY
+
+        def patch(self, at, data):
+            if self.broken:
+                raise DeviceError("coupure")
+            raw[at:at + len(data)] = data
+
+        def write(self, flash, wipe):
+            raw[:] = flash
+    b = Fake()
+    monkeypatch.setattr(espcard, "board", lambda *a, **k: contextlib.nullcontext(b))
+    old, words = bytes(raw), tmp_path / "verrou-temporaire.txt"
+    text = mnemonic.encode(code)
+    words.write_text(text, "utf-8")
+    b.broken = True
+    with pytest.raises(DeviceError, match="coupure"):
+        repair.repair(words, "COM1", CHIP, PIN, PHRASE, quiet["log"])
+    assert words.read_text("utf-8") == text  # une réparation interrompue garde le code pour recommencer
+    for p in tmp_path.glob("*.picodesk-carte"):
+        p.unlink()
+    b.broken = False
+    copy = repair.repair(words, "COM1", CHIP, PIN, PHRASE, quiet["log"])
+    assert repair.Files(bytes(raw[0x100000:0x180000])).get(repair.SEED) == repair.Files(before).get(repair.SEED)
+    assert list(tmp_path.iterdir()) == [copy] and text.encode() not in copy.read_bytes()
+    with pytest.raises(DeviceError, match="incorrecte"):
+        espcard.unseal(copy.read_bytes(), text)
+    assert espcard.restore(copy, "COM1", CHIP, PHRASE, **quiet)["code"] == text and raw == old
 
 
 def test_real_firmware(tmp_path, monkeypatch):

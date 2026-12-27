@@ -46,6 +46,7 @@ class Management(Page):
         self.box.addWidget(self.pka)
         self.challenge = b""
         self.puk = None
+        self.used_ivs: set[tuple[int, bytes]] = set()
         self.tabs = QTabWidget()
         self.tabs.addTab(self._keys(), "Clés")
         self.tabs.addTab(scroll(self._cipher()), "Chiffrement")
@@ -607,6 +608,9 @@ class Management(Page):
             return self.win.notify(str(e) if isinstance(e, DeviceError) else "L'IV et les données authentifiées doivent être en hexadécimal.", error=True)
         if op == "Chiffrer" and a not in ("AES-ECB",) and not iv:
             return self.win.notify("Donnez un IV, ou cliquez sur « IV aléatoire ». Notez-le : il servira au déchiffrement.", error=True)
+        mark = (k.id, iv) if op == "Chiffrer" and iv else None
+        if mark in self.used_ivs:
+            return self.win.notify("Cet IV a déjà servi avec cette clé : le reprendre pourrait révéler vos données. Notez-le s'il le faut encore, puis cliquez sur « IV aléatoire ».", error=True)
         n, it = self.c_len.value(), self.c_iter.value()
 
         def job(d):
@@ -620,7 +624,12 @@ class Management(Page):
             if op.startswith("Dériver"):
                 return h.kdf(k, a, data, iv, n, it)
             return h.decrypt_rsa(k, a, data) if k.kind == "RSA" else h.cipher(k, a, data, iv, aad, op == "Chiffrer")
-        self.run(job, lambda r: self._output(self.c_io, r, op == "Déchiffrer"))
+
+        def ok(r):
+            if mark:
+                self.used_ivs.add(mark)
+            self._output(self.c_io, r, op == "Déchiffrer")
+        self.run(job, ok)
 
     # --- onglet BIP32 ------------------------------------------------------------------------------------
     def _bip(self) -> QWidget:

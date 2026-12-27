@@ -36,6 +36,15 @@ def store() -> VaultStore:
     return VaultStore(Path(base) / "vault.json")
 
 
+def csv_text(rows: list[dict]) -> str:
+    """Un site choisit certains de ces textes : l'apostrophe empêche un tableur d'y voir une formule."""
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, rows[0].keys())
+    w.writeheader()
+    w.writerows({k: f"'{v}" if str(v)[:1] in tuple("=+-@\t\r") else v for k, v in r.items()} for r in rows)
+    return buf.getvalue()
+
+
 class FidoPage(Page):
     needs = "fido"
     has_pin: bool | None = None
@@ -60,7 +69,7 @@ class FidoPage(Page):
             if tries is None:
                 return action(None)
             warn = f"Essais restants avant blocage définitif : {tries}.\n\n" if tries < 8 else ""
-            r = ask(self, "PIN FIDO", [("pin", "PIN", "password")], note=warn + "Le PIN reste en mémoire jusqu'au débranchement ou au verrouillage.", ok="Déverrouiller")
+            r = ask(self, "PIN FIDO", [("pin", "PIN", "password")], note=warn + "Le PIN reste en mémoire jusqu'au débranchement, au verrouillage ou à un temps d'inactivité.", ok="Déverrouiller")
             if not r:
                 return
 
@@ -544,14 +553,10 @@ class Passkeys(FidoPage):
 
     def export(self) -> None:
         rows = [c.export() for c in selected(self.table)]
-        buf = io.StringIO()
-        w = csv.DictWriter(buf, rows[0].keys())
-        w.writeheader()
-        w.writerows(rows)
         from PySide6.QtWidgets import QFileDialog
         p, _ = QFileDialog.getSaveFileName(self, "Exporter la liste (sans les clés privées)", "passkeys.json", "JSON (*.json);;CSV (*.csv)")
         if p:
-            text = "\ufeff" + buf.getvalue() if p.lower().endswith(".csv") else json.dumps(rows, ensure_ascii=False, indent=2)
+            text = "\ufeff" + csv_text(rows) if p.lower().endswith(".csv") else json.dumps(rows, ensure_ascii=False, indent=2)
             Path(p).write_text(text, "utf-8", newline="")
             self.win.notify("Liste exportée.")
 

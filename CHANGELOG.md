@@ -12,7 +12,20 @@ Les fichiers `.bat` ont leur propre numéro de version, indépendant de celui de
 - **Infobulles des tableaux** : un nom de compte choisi par un site pouvait contenir du HTML. Au survol, Windows contactait alors un serveur au choix
   du site, et pouvait lui envoyer une empreinte de votre mot de passe Windows. Ces textes s'affichent maintenant tels quels.
 - **Téléchargement des firmwares** : un fichier sans empreinte SHA-256, ou incomplet, est refusé. Il était auparavant installé sans avertissement.
+- **Verrouillage automatique** : PicoDesk oublie les PIN et mots de passe après 5 minutes sans clavier ni souris dans sa fenêtre, même fermée en arrière-plan.
+  Le délai se règle dans la page Application.
+- **Réparer la clé…** : la copie d'avant la réparation est chiffrée par une phrase que vous choisissez, et le code du verrou n'est plus laissé en clair
+  à côté. Si vous avez réparé une clé avec la 0.5.1 et qu'elle fonctionne, supprimez le dossier `%LOCALAPPDATA%\PicoDesk\reparation-…`.
+- **Autorité personnelle** : la phrase secrète est demandée avant de placer l'autorité dans un firmware. Un fichier dont le certificat a été remplacé est refusé.
+- **HSM** : un IV qui a déjà servi à chiffrer avec une clé est refusé pendant la même session de PicoDesk.
+- **SSH** : un commentaire ou un nom de dossier contenant `&` ne peut plus lancer une autre commande.
+- **Export CSV des passkeys** : un nom choisi par un site n'est plus pris pour une formule par un tableur.
+- **Firmwares téléchargés** : ils passent par un dossier temporaire privé, effacé après l'installation.
 - **Aide et README** : ils ne conseillent plus l'ESP32-S3 pour un usage sérieux, et expliquent ce qu'un voleur peut lire sur un ESP32.
+
+### Outils du projet
+
+- `PicoDesk.exe` est fabriqué avec les versions exactes de `requirements-exe.txt`, dont pip vérifie les empreintes.
 
 ## [0.5.1] - 2026-12-27
 

@@ -109,13 +109,20 @@ class Authority:
         except Exception:
             return False
 
-    def issue(self, passphrase: str, public: x448.X448PublicKey, serials: list[str]) -> x509.Certificate:
+    def unseal(self, passphrase: str) -> ec.EllipticCurvePrivateKey:
+        """Clé privée, après avoir vérifié que le certificat, modifiable sans la phrase, est bien le sien."""
         b = {k: base64.b64decode(self.sealed[k]) for k in ("salt", "nonce", "ciphertext")}
         try:
             raw = AESGCM(enroll.derive(passphrase, b["salt"])).decrypt(b["nonce"], b["ciphertext"], AAD)
         except InvalidTag:
             raise DeviceError("Phrase secrète de l'autorité incorrecte, ou fichier abîmé.") from None
         key = load_der_private_key(raw, None)
+        if key.public_key() != self.certificate.public_key():
+            raise DeviceError("Le certificat de ce fichier n'est pas celui de votre autorité : le fichier a été modifié. Reprenez votre copie de sauvegarde.")
+        return key
+
+    def issue(self, passphrase: str, public: x448.X448PublicKey, serials: list[str]) -> x509.Certificate:
+        key = self.unseal(passphrase)
         return (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "PicoKeys Vault")]))
                 .issuer_name(self.certificate.subject).public_key(public).serial_number(x509.random_serial_number())
                 .not_valid_before(START).not_valid_after(self.certificate.not_valid_after_utc)

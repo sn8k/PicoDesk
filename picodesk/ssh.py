@@ -41,8 +41,8 @@ def keys() -> list[PublicKey]:
 def keygen(kind: str, name: str, comment: str, resident: bool, pin: bool) -> list[str]:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,40}", name):
         raise DeviceError("Nom : lettres sans accent, chiffres, point, tiret ou souligné.")
-    if re.search(r'["%\r\n]', comment):
-        raise DeviceError("Le commentaire ne peut pas contenir de guillemet ni de signe %.")
+    if re.search(r'["%&|<>^\r\n]', comment):  # la commande passe par cmd.exe
+        raise DeviceError("Le commentaire ne peut pas contenir de guillemet ni les signes % & | < > ^.")
     path = folder() / f"id_{TYPES[kind].replace('-', '_')}_{name}"
     if path.exists():
         raise DeviceError(f"Le fichier {path.name} existe déjà : choisissez un autre nom.")
@@ -59,6 +59,11 @@ def recover() -> list[str]:
     return ["ssh-keygen", "-K"]
 
 
+def command_line(cmd: list[str]) -> str:
+    """Commande pour cmd.exe : list2cmdline ne protège pas un nom de dossier comme « A&B »."""
+    return " ".join(f'"{a}"' if re.search(r"[&|<>^()]", a) and " " not in a else subprocess.list2cmdline([a]) for a in cmd)
+
+
 def in_terminal(cmd: list[str]) -> None:
     """ssh-keygen pose des questions (appui, PIN, phrase secrète) : il lui faut une vraie console."""
     if not shutil.which(cmd[0]):
@@ -66,7 +71,7 @@ def in_terminal(cmd: list[str]) -> None:
     folder().mkdir(mode=0o700, exist_ok=True)
     if sys.platform != "win32":
         raise DeviceError("Copiez la commande et lancez-la dans un terminal.")
-    subprocess.Popen(f'cmd /s /k "{subprocess.list2cmdline(cmd)}"', cwd=folder(), creationflags=subprocess.CREATE_NEW_CONSOLE)
+    subprocess.Popen(f'cmd /s /k "{command_line(cmd)}"', cwd=folder(), creationflags=subprocess.CREATE_NEW_CONSOLE)
 
 
 def git_commands(key: PublicKey, everything: bool) -> list[list[str]]:

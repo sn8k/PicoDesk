@@ -2,6 +2,8 @@
 import hashlib
 import io
 import struct
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -103,7 +105,7 @@ def test_ssh(tmp_path, monkeypatch):
     assert ssh.keys() == []
     cmd = ssh.keygen("Ed25519 (conseillé)", "github", "", True, True)
     assert cmd[:3] == ["ssh-keygen", "-t", "ed25519-sk"] and "application=ssh:github" in cmd and "verify-required" in cmd
-    for name, comment in (("a b", ""), ("../x", ""), ("-f", ""), ("ok", 'x" & calc')):
+    for name, comment in (("a b", ""), ("../x", ""), ("-f", ""), ("ok", 'x" & calc'), ("ok", "a&whoami"), ("ok", "a|b"), ("ok", "a^b")):
         with pytest.raises(DeviceError):
             ssh.keygen("ECDSA P-256", name, comment, False, False)
     (tmp_path / "ssh").mkdir()
@@ -115,6 +117,29 @@ def test_ssh(tmp_path, monkeypatch):
     assert (tmp_path / "ssh/allowed_signers").read_text() == 'a@example.org namespaces="git" sk-ssh-ed25519@openssh.com AAAA\n'
     assert "id_x.pub" in (tmp_path / "gitconfig").read_text()
     assert 'IdentityFile "' in ssh.host_entry(k, "github.com", "git")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe")
+def test_command_line_runs_nothing_else():
+    args = ["C:\\A&whoami\\x", "C:\\A & B\\y", "a^b", "(c)", "simple"]
+    line = ssh.command_line([sys.executable, "-c", "import sys; print(sys.argv[1:])", *args])
+    r = subprocess.run(f'cmd /d /s /c "{line}"', capture_output=True, text=True, timeout=20)
+    assert r.stdout.strip() == repr(args), r
+
+
+def test_exe_lock_covers_every_dependency():
+    import re
+    import tomllib
+
+    from packaging.requirements import Requirement
+    root = Path(__file__).parents[1]
+    p = tomllib.loads((root / "pyproject.toml").read_text("utf-8"))["project"]
+    text = (root / "requirements-exe.txt").read_text("utf-8")
+    locked = {n.lower().replace("_", "-"): v for n, v in re.findall(r"^([\w.-]+)==([\w.]+)", text, re.M)}
+    for r in map(Requirement, [*p["dependencies"], *p["optional-dependencies"]["exe"]]):
+        assert r.specifier.contains(locked[r.name.lower().replace("_", "-")]), r
+    blocks = re.split(r"^(?=[\w.-]+==)", text, flags=re.M)[1:]
+    assert len(blocks) == len(locked) and all("--hash=sha256:" in b for b in blocks)
 
 
 def test_first_message_is_repeated():

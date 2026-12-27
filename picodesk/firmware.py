@@ -182,13 +182,14 @@ def wipe_uf2(drive: Path, platform: str, size: int, progress: Callable[[int], No
     progress(100)
 
 
-def with_authority(path: Path, platform: str) -> Path:
+def with_authority(path: Path, platform: str, passphrase: str) -> Path:
     """Copie de l'image où l'autorité personnelle remplace celle de Pico Keys."""
     from .authority import Authority, patch_esp
     from .espcard import check_image
     a = Authority.load()
     if a is None:
         raise DeviceError("Créez d'abord votre autorité, page Rattachement Vault.")
+    a.unseal(passphrase)  # un certificat substitué dans le fichier ne doit pas finir dans une clé
     raw = path.read_bytes()
     check_image(raw, platform)
     out = path.with_name(f"{path.stem}-autorite.bin")

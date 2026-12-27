@@ -19,7 +19,7 @@ from ..rescue import (CURVE_SECP256K1, ITF_CCID, ITF_HID, ITF_KB, ITF_WCID, LED_
 from . import theme, tips
 from .fido_pages import Backup
 from .widgets import Card, Facts, PathField, ask, button, confirm, label, muted, row, same, save_bytes, show_text
-from .window import Page
+from .window import AUTOLOCK, Page
 
 APP_LABELS = {"fido": "FIDO2 / U2F", "otp": "OTP", "oath": "OATH", "hsm": "SmartCard-HSM", "pgp": "OpenPGP", "piv": "PIV"}
 
@@ -414,16 +414,24 @@ class Firmware(Page):
                     "plus signé par l'éditeur, et la carte ne démarrerait plus jamais."
         if not confirm(self, "Installer ce firmware ?", note, "Installer", danger=wipe, typed="EFFACER" if wipe else ""):
             return
+        phrase = ""
+        if mine:
+            r = ask(self, "Mon autorité", [("p", "Phrase secrète de l'autorité", "password")], ok="Continuer",
+                    note="Elle prouve que le certificat placé dans le firmware est bien le vôtre, et non celui d'un fichier modifié.")
+            if not r:
+                return
+            phrase = r["p"]
         log, progress = self._start(esp)
 
         def job(d):
-            path = Path(local) if local else firmware.download(asset, Path(tempfile.gettempdir()) / "picodesk-firmware")
-            if mine:
-                path = firmware.with_authority(path, plat)
-            if esp:
-                espcard.install(path, target, plat, wipe, log, progress, patched=mine)
-            else:
-                firmware.flash_uf2(path, target, plat)
+            with tempfile.TemporaryDirectory(prefix="picodesk-", ignore_cleanup_errors=True) as tmp:  # nom imprévisible, accès réservé à l'utilisateur
+                path = Path(local) if local else firmware.download(asset, Path(tmp))
+                if mine:
+                    path = firmware.with_authority(path, plat, phrase)
+                if esp:
+                    espcard.install(path, target, plat, wipe, log, progress, patched=mine)
+                else:
+                    firmware.flash_uf2(path, target, plat)
         self.run(job, lambda _: (self.bar.hide(), self.targets()), "Firmware installé. Rebranchez la carte si elle ne redémarre pas seule.",
                  fail=lambda e: self.bar.hide(), needs_device=False)
 
@@ -459,19 +467,20 @@ class Firmware(Page):
         port, plat = self.target.currentData(), self.platform.currentText()
         if port is None:
             return self.win.notify("Mettez la carte en mode BOOT, puis choisissez-la dans la liste.", error=True)
-        r = ask(self, "Réparer la clé", [("pin", "PIN FIDO", "password")], ok="Réparer",
+        r = ask(self, "Réparer la clé", [("pin", "PIN FIDO", "password"), ("p", "Phrase secrète", "password"), ("q", "Confirmation", "password")], ok="Réparer",
+                check=lambda d: "Choisissez une phrase d'au moins 12 caractères." if len(d["p"]) < 12 else same("p", "q")(d),
                 note=f"{self.target.currentText()}\n\nLe PIN sert à recalculer et à vérifier la graine sur cet ordinateur. Une erreur n'use pas les essais de la clé. "
-                     "Une copie chiffrée de la carte est faite avant toute écriture. L'opération prend quelques minutes : ne débranchez pas la carte.")
+                     "Une copie de la carte est faite avant toute écriture, chiffrée par la phrase secrète que vous choisissez ici. L'opération prend quelques minutes : ne débranchez pas la carte.")
         if not r:
             return
         log, progress = self._start(True)
 
-        def ok(safe):
+        def ok(copy):
             self.bar.hide()
             self._mine()
-            show_text(self, "Clé réparée", str(safe), "Rebranchez la clé et essayez une connexion. Si tout fonctionne, supprimez ce dossier : il contient la copie "
-                      "d'avant la réparation et le code qui l'ouvre.")
-        self.run(lambda d: repair.repair(Backup.recovery(), port, plat, r["pin"], log, progress), ok, fail=lambda e: self.bar.hide(), needs_device=False)
+            show_text(self, "Clé réparée", str(copy), "Rebranchez la clé et essayez une connexion. Si tout fonctionne, supprimez ce fichier : c'est la copie "
+                      "d'avant la réparation, chiffrée par votre phrase secrète.")
+        self.run(lambda d: repair.repair(Backup.recovery(), port, plat, r["pin"], r["p"], log, progress), ok, fail=lambda e: self.bar.hide(), needs_device=False)
 
     def restore(self) -> None:
         if self.target.currentData() is None:
@@ -484,7 +493,12 @@ class Firmware(Page):
                      "perdu, et le PIN redeviendra celui d'alors. Les compteurs de connexion reculent aussi : quelques sites peuvent refuser la clé, "
                      "comme si elle avait été clonée. Ne débranchez pas la carte pendant l'opération.")
         if r:
-            self._copy(lambda *a: espcard.restore(Path(path), *a), r["p"], "Copie restaurée. Rebranchez la carte si elle ne redémarre pas seule.")
+            def job(*a):
+                code = espcard.restore(Path(path), *a).get("code")
+                if code and not Backup.recovery().exists():  # copie d'avant une réparation : la clé a de nouveau besoin de son code
+                    Backup.recovery().parent.mkdir(parents=True, exist_ok=True)
+                    Backup.recovery().write_text(code, "utf-8")
+            self._copy(job, r["p"], "Copie restaurée. Rebranchez la carte si elle ne redémarre pas seule.")
 
     def wipe_board(self) -> None:
         drive, plat, size = self.target.currentData(), self.platform.currentText(), self.size.currentData()
@@ -580,6 +594,16 @@ class Settings(Page):
             w.toggled.connect(lambda v, k=key: (s.setValue(k, v), self.win.update_tray()))
             n.add(w)
         self.box.addWidget(n)
+        k = Card("Codes", "Après ce temps sans clavier ni souris dans PicoDesk, les PIN et mots de passe gardés en mémoire sont oubliés.")
+        self.autolock = QComboBox()
+        for t, m in (("Après 1 minute", 1), ("Après 5 minutes", 5), ("Après 15 minutes", 15), ("Après 1 heure", 60), ("Jamais", 0)):
+            self.autolock.addItem(t, m)
+        self.autolock.setCurrentIndex(max(0, self.autolock.findData(s.value("autolock", AUTOLOCK, int))))
+        self.autolock.currentIndexChanged.connect(lambda _: s.setValue("autolock", self.autolock.currentData()))
+        form = QFormLayout()
+        form.addRow("Verrouillage automatique", self.autolock)
+        k.add(form)
+        self.box.addWidget(k)
         a = Card("Affichage")
         self.tips = QCheckBox("Afficher une bulle d'aide au survol des boutons et des réglages")
         self.tips.setChecked(s.value("tips", True, bool))

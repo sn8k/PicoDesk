@@ -1,5 +1,6 @@
 """Autorité personnelle : certificats signés sur place, et remplacement de l'autorité dans une image ESP32."""
 import hashlib
+import json
 import os
 import struct
 from pathlib import Path
@@ -87,7 +88,23 @@ def test_patch_image(tmp_path, monkeypatch):
     monkeypatch.setattr(authority, "path", lambda: tmp_path / "b")
     f = tmp_path / "fw.bin"
     f.write_bytes(raw)
-    assert firmware.with_authority(f, "ESP32-S3").read_bytes() == out and f.read_bytes() == raw
+    assert firmware.with_authority(f, "ESP32-S3", "p" * 12).read_bytes() == out and f.read_bytes() == raw
+
+
+def test_swapped_certificate_is_refused(tmp_path, monkeypatch):
+    """Le certificat se lit et se modifie sans la phrase : celui d'un autre ne doit ni signer, ni finir dans un firmware."""
+    mine, other = tmp_path / "a", tmp_path / "b"
+    raw = image(Authority.create("p" * 12, mine).der)
+    v = json.loads(mine.read_text("utf-8")) | {"certificate": json.loads((Authority.create("q" * 12, other), other.read_text("utf-8"))[1])["certificate"]}
+    mine.write_text(json.dumps(v), "utf-8")
+    monkeypatch.setattr(authority, "path", lambda: mine)
+    f = tmp_path / "fw.bin"
+    f.write_bytes(raw)
+    with pytest.raises(DeviceError, match="modifié"):
+        firmware.with_authority(f, "ESP32-S3", "p" * 12)
+    with pytest.raises(DeviceError, match="modifié"):
+        Authority.load(mine).unseal("p" * 12)
+    assert not (tmp_path / "fw-autorite.bin").exists()
 
 
 @pytest.mark.parametrize("name", ["plain", "fido"])

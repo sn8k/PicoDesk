@@ -659,7 +659,7 @@ def test_own_authority(ui, backend, monkeypatch):
     f.file.edit.setText(str(ui.tmp / "fw.bin"))
     f.target.addItem("COM9", "COM9")
     f.target.setCurrentIndex(f.target.count() - 1)
-    ui.do(f.install, {})
+    ui.do(f.install, {}, {"p": SIGN})
     ui.shot("firmware-authority")
     assert find_authority(sent[0])[1] == Authority.load().certificate
 

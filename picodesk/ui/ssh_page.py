@@ -1,8 +1,6 @@
 """Page SSH et Git."""
 from __future__ import annotations
 
-import subprocess
-
 from PySide6.QtWidgets import QApplication
 
 from .. import ssh
@@ -41,7 +39,7 @@ class Ssh(Page):
     def _launch(self, make) -> None:
         try:
             cmd = make()
-            text = subprocess.list2cmdline(cmd)
+            text = ssh.command_line(cmd)
             if not confirm(self, "Lancer ssh-keygen ?", f"{text}\n\nUne console va s'ouvrir. Suivez ses questions, touchez la clé quand elle clignote, "
                            "puis revenez ici et cliquez sur Actualiser.", "Ouvrir la console", danger=False):
                 return

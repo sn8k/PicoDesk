@@ -1,2 +1,4 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# cmd.exe lit mal les fins de ligne Unix : les .bat restent en CRLF, y compris dans le ZIP de GitHub
+*.bat -text

@@ -204,7 +204,8 @@ def backup(path: Path, port: str, platform: str, passphrase: str, log: Log, prog
         tmp.unlink(missing_ok=True)
 
 
-def restore(path: Path, port: str, platform: str, passphrase: str, log: Log, progress: Progress = lambda p: None) -> None:
+def restore(path: Path, port: str, platform: str, passphrase: str, log: Log, progress: Progress = lambda p: None) -> dict:
+    """Rend la description rangée dans la copie."""
     info, flash = unseal(path.read_bytes(), passphrase)
     if info["chip"] != platform:
         raise DeviceError(f"Cette copie vient d'un {info['chip']}, mais la carte choisie est un {platform}.")
@@ -214,3 +215,4 @@ def restore(path: Path, port: str, platform: str, passphrase: str, log: Log, pro
         if b.secure_boot and not trusted(flash, b.digests):
             raise DeviceError("Le démarrage sécurisé a été activé depuis cette copie, qui n'est pas signée : la carte ne démarrerait plus. Rien n'a été écrit.")
         b.write(flash, False)
+    return info
