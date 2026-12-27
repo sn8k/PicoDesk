@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "picodesk"
+version = "0.5.1"
+description = "Gestionnaire libre pour clés Pico FIDO, Pico HSM et Pico OpenPGP"
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.11"
+dependencies = [
+  "PySide6_Essentials>=6.8", "pyscard>=2.2", "fido2>=2.0,<3", "cryptography>=45", "pyusb>=1.2", "libusb-package>=1.0",
+  "yubikey-manager>=5.6,<6", "esptool>=5.7,<6",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+exe = ["pyinstaller>=6.16,<7"]
+
+[project.gui-scripts]
+picodesk = "picodesk.__main__:main"
+
+[tool.setuptools]
+packages = ["picodesk", "picodesk.ui"]
+package-data = { "picodesk" = ["bip39.txt"], "picodesk.ui" = ["icons/*.svg"] }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
