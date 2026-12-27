@@ -9,7 +9,8 @@ PicoKey App.
 ## Démarrer sous Windows
 
 1. Installez Python 3.11 ou plus récent depuis [python.org](https://www.python.org/downloads/).
-2. Double-cliquez sur `PicoDesk.bat`. La première ouverture installe les composants et prend quelques minutes.
+2. Double-cliquez sur `PicoDesk.bat`. La première ouverture installe les composants, aux versions exactes de
+   `requirements-exe.txt`, et prend quelques minutes.
 3. Branchez la clé : elle est détectée automatiquement.
 
 Sous Linux et macOS (non testés) : `python3 -m venv .venv`, `.venv/bin/pip install .`, puis `.venv/bin/picodesk`. Sous Linux, une règle
@@ -58,7 +59,8 @@ icône près de l'horloge.
 - Les opérations destructrices les plus graves demandent de taper un mot de confirmation.
 - Deux pages seulement contactent Internet, à votre demande : Firmware (GitHub) et Rattachement Vault (www.picokeys.com).
 - Les 24 mots s'affichent une seule fois et ne sont pas enregistrés. Pendant la sauvegarde seulement, le code d'un verrou temporaire est
-  écrit dans le dossier de données de PicoDesk, pour réparer la clé en cas de coupure ; il est effacé à la fin.
+  écrit dans le dossier `reprise` des données de PicoDesk, que les autres comptes du PC ne peuvent pas lire. Il sert à réparer la clé en cas de
+  coupure, et il est effacé à la fin. Chaque clé a le sien : une sauvegarde n'écrase jamais le code d'une autre.
 
 ### En cas de vol de la clé
 
@@ -122,7 +124,7 @@ démarrage sécurisé.
 - **Verrou et sauvegarde en 24 mots avant Pico FIDO 8.4** : en posant le verrou, le firmware perd la fin de la graine chiffrée, puis refuse son
   propre code. La 8.0 est touchée, et la « nightly-development » du 27 décembre 2026 aussi, bien qu'elle annonce 8.2. PicoDesk bloque donc ces
   fonctions avant la 8.4. Sur ESP32, une clé déjà verrouillée ainsi se répare depuis la page Firmware, avec son PIN et le code que PicoDesk a
-  gardé (`%LOCALAPPDATA%\PicoDesk\verrou-temporaire.txt`). Ne la réinitialisez pas avant.
+  gardé (dossier `%LOCALAPPDATA%\PicoDesk\reprise`, ou `verrou-temporaire.txt` pour les versions d'avant). Ne la réinitialisez pas avant.
 - **Coffre sur ESP32** : les images publiées (8.0, et celles du 26 décembre 2026) ne contiennent pas Ed448, l'algorithme de l'autorité de Pico
   Keys. D'après leur contenu, elles ne peuvent accepter aucun certificat de l'éditeur. Cela n'a pas été vérifié avec une vraie licence.
 - **Coffre OpenPGP et PIV** : une fois les deux applications rattachées, le firmware actuel n'arrive plus à en détacher une. Elles peuvent
@@ -165,9 +167,9 @@ Les firmwares émulés font confiance à l'autorité de `tests/emulator/vault_ca
 Les tests d'écriture sur ESP32 demandent l'[émulateur d'Espressif](https://github.com/espressif/qemu/releases) (`qemu-xtensa-softmmu`) : donnez le
 chemin de `qemu-system-xtensa` dans `PICODESK_QEMU`. Sans lui, ils sont ignorés.
 
-L'exe est fabriqué avec les versions et les empreintes de `requirements-exe.txt`. Après un changement de dépendances dans `pyproject.toml`, ou pour
+`PicoDesk.bat` et l'exe utilisent les versions et les empreintes de `requirements-exe.txt`, installées par `installer.py`. Après un changement de dépendances dans `pyproject.toml`, ou pour
 les mettre à jour, refaites ce fichier avec [uv](https://docs.astral.sh/uv/) : la commande est écrite sur sa deuxième ligne. Ajoutez-y `--upgrade`
-pour prendre les dernières versions.
+pour prendre les dernières versions. Un dossier `.venv` déjà installé ne change pas : relancez `.venv\Scripts\python installer.py`.
 
 Les tests n'écrivent que dans les émulateurs. `tests/test_real_key.py` lit une vraie clé, et seulement si `PICODESK_TEST_KEY=1`.
 Avec `PICODESK_EMU=127.0.0.1:9101`, l'application elle-même s'ouvre sur un émulateur.

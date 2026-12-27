@@ -17,7 +17,7 @@ from test_espcard import CHIP, PHRASE, card, make, quiet  # noqa: F401
 
 from picodesk import espcard, fido, mnemonic, repair
 from picodesk.fido import Fido
-from picodesk.transport import Card, DeviceError, Endpoint
+from picodesk.transport import Card, DeviceError, Endpoint, LinkLost
 
 PIN = "1234é6"
 SERIAL, KEY = bytes(range(1, 9)), hashlib.sha256(b"puce").digest()
@@ -89,11 +89,11 @@ def test_repair_on_board(card, tmp_path):  # noqa: F811
     words.write_text(mnemonic.encode(code), "utf-8")
     port = card(flash, serial=SERIAL, key3=KEY)
     with pytest.raises(DeviceError, match="PIN incorrect"):
-        repair.repair(words, port, CHIP, "0000", PHRASE, quiet["log"])
+        repair.repair([words], port, CHIP, "0000", PHRASE, quiet["log"])
     assert flash.read_bytes() == raw and words.exists() and len(list(words.parent.iterdir())) == 1
     with espcard.board(port, CHIP, stay=True) as b:
         assert (b.fuses(0x44, 8), b.fuses(0xFC, 32)) == (SERIAL, KEY)
-    copy = repair.repair(words, port, CHIP, PIN, PHRASE, quiet["log"])
+    copy = repair.repair([words], port, CHIP, PIN, PHRASE, quiet["log"])
     now = flash.read_bytes()
     assert now[:0x100000] == raw[:0x100000] and now[0x180000:] == raw[0x180000:]
     old, new = repair.Files(before), repair.Files(now[0x100000:0x180000])
@@ -130,12 +130,21 @@ def test_copy_does_not_give_its_code_away(tmp_path, monkeypatch):
     words.write_text(text, "utf-8")
     b.broken = True
     with pytest.raises(DeviceError, match="coupure"):
-        repair.repair(words, "COM1", CHIP, PIN, PHRASE, quiet["log"])
+        repair.repair([words], "COM1", CHIP, PIN, PHRASE, quiet["log"])
     assert words.read_text("utf-8") == text  # une réparation interrompue garde le code pour recommencer
     for p in tmp_path.glob("*.picodesk-carte"):
         p.unlink()
     b.broken = False
-    copy = repair.repair(words, "COM1", CHIP, PIN, PHRASE, quiet["log"])
+    other, torn = tmp_path / "autre-cle", tmp_path / "abime"
+    other.write_text(mnemonic.encode(bytes(32)), "utf-8")
+    torn.write_text("mot", "utf-8")
+    with pytest.raises(DeviceError, match="Aucun code"):
+        repair.repair([other, torn], "COM1", CHIP, PIN, PHRASE, quiet["log"])
+    assert bytes(raw) == old
+    copy = repair.repair([other, torn, words], "COM1", CHIP, PIN, PHRASE, quiet["log"])
+    assert other.exists() and torn.exists()  # seul le code de cette clé s'en va
+    other.unlink()
+    torn.unlink()
     assert repair.Files(bytes(raw[0x100000:0x180000])).get(repair.SEED) == repair.Files(before).get(repair.SEED)
     assert list(tmp_path.iterdir()) == [copy] and text.encode() not in copy.read_bytes()
     with pytest.raises(DeviceError, match="incorrecte"):
@@ -154,7 +163,7 @@ def test_real_firmware(tmp_path, monkeypatch):
     def connect(reset):
         try:
             return Card.open(Endpoint("tcp", "127.0.0.1:9105", "v8"), reset=reset)
-        except OSError:
+        except (LinkLost, OSError):
             pytest.skip("Émulateurs arrêtés : lancer tests/emulator/start.ps1")
     c = connect(True)
     f = Fido(c)

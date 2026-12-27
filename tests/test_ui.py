@@ -188,9 +188,10 @@ def test_fido(ui):
 
     p = ui.page("backup")
     ui.do(p.backup, {})
+    from picodesk import mnemonic, pending
     import re
     words = " ".join(w for _, w in sorted((int(n), w) for n, w in re.findall(r"(\d+)\. (\w+)", ui.text)))
-    assert len(words.split()) == 24 and not p.recovery().exists()
+    assert len(words.split()) == 24 and not pending.found(p.base())
     ui.do(p.restore, {"w": words})
     ui.do(p.lock_on, lambda form: {"w": ui.text})
     code = ui.text
@@ -199,11 +200,14 @@ def test_fido(ui):
     ui.do(p.lock_open, {"w": code})
     ui.do(p.lock_off, {})
     assert p.b_on.isVisibleTo(p)
-    p.recovery().write_text(code, "utf-8")  # sauvegarde interrompue après la pose du verrou
-    from picodesk import mnemonic
+    left = [pending.new(p.base(), s) for s in ("autre", p.serial, p.serial, "")]  # sauvegardes interrompues, dont une sur une autre clé
+    for path, words in zip(left, (mnemonic.encode(bytes(32)), mnemonic.encode(bytes(32)), "abîmé", code)):
+        pending.write(path, words)
     ui.do(lambda: w.run(lambda d: d.fido.lock("123456", mnemonic.decode(code))))
     ui.do(p.refresh, {})
-    assert p.b_on.isVisibleTo(p) and not p.recovery().exists()
+    assert p.b_on.isVisibleTo(p) and [x.exists() for x in left] == [True, True, True, False]
+    for path in left[:3]:
+        path.unlink()
 
     (ui.tmp / "ssh").mkdir()
     (ui.tmp / "ssh/id_ed25519_sk_github.pub").write_text("sk-ssh-ed25519@openssh.com AAAA alice")
@@ -691,11 +695,12 @@ def test_wipe_board(ui, monkeypatch):
 
 @pytest.mark.parametrize("ui", ["fido"], indirect=True)
 def test_card_copy(ui, monkeypatch):
-    from picodesk import espcard, firmware
+    from picodesk import espcard, firmware, pending
+    from picodesk.ui.fido_pages import Backup
     p, calls = ui.win.pages["firmware"], []
     monkeypatch.setattr(firmware, "serial_ports", lambda: [("COM7", "USB")])
     monkeypatch.setattr(espcard, "backup", lambda path, *a: (a[3]("lecture"), a[4](40), calls.append(("backup", path.suffix, *a[:3]))))
-    monkeypatch.setattr(espcard, "restore", lambda path, *a: calls.append(("restore", path.name, *a[:3])))
+    monkeypatch.setattr(espcard, "restore", lambda path, *a: calls.append(("restore", path.name, *a[:3])) or {"code": "code de la copie"})
     monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a: ("X:/c.picodesk-carte", "")))
     ui.win.show_page("firmware")
     p.platform.setCurrentText("RP2350")
@@ -708,6 +713,9 @@ def test_card_copy(ui, monkeypatch):
     ui.shot("firmware-copy")
     ui.do(p.restore, {"p": phrase})
     assert calls == [("backup", ".picodesk-carte", "COM7", "ESP32-S3", phrase), ("restore", "c.picodesk-carte", "COM7", "ESP32-S3", phrase)]
+    kept, = pending.found(Backup.base())
+    assert kept.read_text("utf-8") == "code de la copie" and p.fix.isVisibleTo(p)  # la clé restaurée en a de nouveau besoin
+    kept.unlink()
     monkeypatch.setattr(firmware, "serial_ports", lambda: [])
     p.targets()
     ui.do(p.backup, error="Choisissez la carte")
@@ -719,7 +727,7 @@ def test_faulty_lock(ui, monkeypatch):
     """Firmware d'avant la 8.4 : rien ne doit pouvoir poser le verrou, et une clé déjà touchée mène à la réparation."""
     from pathlib import Path as P
 
-    from picodesk import fido, firmware, mnemonic, repair
+    from picodesk import fido, firmware, mnemonic, pending, repair
     w = ui.win
     ui.do(w.pages["dash"].change_pin, {"new": "123456", "again": "123456"})
     code = mnemonic.encode(bytes(range(32)))
@@ -728,12 +736,13 @@ def test_faulty_lock(ui, monkeypatch):
     assert p.unsafe.isVisibleTo(p) and not any(b.isEnabled() for b in (p.b_save, p.b_restore, p.b_on))
     ui.shot("backup-blocked")
     ui.do(p.backup, {}, {"pin": "123456"}, error="abîme la graine")
-    assert not p.recovery().exists()
+    assert not pending.found(p.base())
     monkeypatch.setattr(fido, "LOCK_FIXED", 0)
     ui.do(p.refresh)
     assert not p.unsafe.isVisibleTo(p) and p.b_save.isEnabled()
 
-    p.recovery().write_text(code, "utf-8")
+    left = p.base() / pending.OLD
+    left.write_text(code, "utf-8")
     monkeypatch.setattr(firmware, "serial_ports", lambda: [("COM7", "USB")])
     ui.do(lambda: w.run(lambda d: d.fido.lock("123456", bytes(32))))  # un verrou que le code gardé n'ouvre pas
     ui.do(p.refresh, {}, {})
@@ -746,11 +755,11 @@ def test_faulty_lock(ui, monkeypatch):
 
     def done(*a):
         seen.append(a[:4])
-        a[0].unlink()
+        a[0][0].unlink()
         return P("X:/reparation")
     monkeypatch.setattr(repair, "repair", done)
-    ui.do(f.repair, {"pin": "123456"})
-    assert seen == [(p.recovery(), "COM7", "ESP32-S3", "123456")] and ui.text.endswith("reparation") and not f.fix.isVisibleTo(f)
+    ui.do(f.repair, {"pin": "123456", "p": PHRASE, "q": PHRASE})
+    assert seen == [([left], "COM7", "ESP32-S3", "123456")] and ui.text.endswith("reparation") and not f.fix.isVisibleTo(f)
 
 
 @pytest.mark.parametrize("ui", ["fido"], indirect=True)

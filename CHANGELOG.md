@@ -21,11 +21,18 @@ Les fichiers `.bat` ont leur propre numéro de version, indépendant de celui de
 - **SSH** : un commentaire ou un nom de dossier contenant `&` ne peut plus lancer une autre commande.
 - **Export CSV des passkeys** : un nom choisi par un site n'est plus pris pour une formule par un tableur.
 - **Firmwares téléchargés** : ils passent par un dossier temporaire privé, effacé après l'installation.
+- **Sauvegarde en 24 mots** : le code gardé en cas de coupure porte le nom de la clé. Une sauvegarde faite sur une autre clé pouvait l'effacer, et la première
+  restait alors verrouillée. Les autres comptes du PC ne peuvent plus le lire.
+- **Démarrage sécurisé sur ESP32** : la signature du firmware est vérifiée en entier avant l'écriture. Une signature abîmée passait le contrôle, et la carte
+  n'aurait plus démarré.
+- **RP2040 et RP2350** : juste avant la copie, PicoDesk vérifie que le lecteur choisi est bien une carte du type prévu.
+- **USB** : une réponse trop longue ou sans fin est refusée. Un faux périphérique pouvait remplir la mémoire du PC.
 - **Aide et README** : ils ne conseillent plus l'ESP32-S3 pour un usage sérieux, et expliquent ce qu'un voleur peut lire sur un ESP32.
 
 ### Outils du projet
 
 - `PicoDesk.exe` est fabriqué avec les versions exactes de `requirements-exe.txt`, dont pip vérifie les empreintes.
+- `PicoDesk.bat` 1.1.0 : installe ces mêmes versions, par le nouveau `installer.py`. Une première installation interrompue reprend à l'ouverture suivante.
 
 ## [0.5.1] - 2026-12-27
 

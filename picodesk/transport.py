@@ -28,6 +28,8 @@ AID_PIV = bytes.fromhex("A000000308")
 # Tampon USB du firmware : 2048 octets, en-tête CCID compris.
 MAX_BLOCK = 2038
 MAX_DATA = 1900
+MAX_REPLY = 0x10002  # données d'une APDU étendue, et SW
+MAX_CHAINED = 1 << 20  # réponse en plusieurs morceaux : bien plus que la mémoire d'une clé ne rend d'un coup
 EVENT = 0x7F  # message envoyé par la clé sans qu'on lui demande rien
 
 SW_TEXT = {
@@ -130,6 +132,8 @@ class UsbLink:
                 if len(buf) < 10:
                     continue
                 size = struct.unpack_from("<I", buf, 1)[0]
+                if size > MAX_REPLY:
+                    raise LinkLost("La clé annonce une réponse trop longue. Est-ce bien une clé Pico ?")
                 while len(buf) < 10 + size:
                     buf += bytes(self.inp.read(4096, 5000))
                 if buf[0] == EVENT:
@@ -372,6 +376,8 @@ class Card(SmartCardConnection):
         while sw >> 8 == 0x61:
             resp, sw = self._raw(bytes([0, 0xC0, 0, 0, sw & 0xFF]))
             out += resp
+            if not resp or len(out) > MAX_CHAINED:
+                raise LinkLost("La réponse de la clé ne se termine pas. Est-ce bien une clé Pico ?")
         return out, sw
 
     def send(self, cla: int, ins: int, p1: int = 0, p2: int = 0, data: bytes = b"", ne: int = 0) -> bytes:

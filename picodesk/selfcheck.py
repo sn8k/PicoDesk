@@ -8,7 +8,7 @@ import traceback
 def _modules() -> str:
     from importlib import import_module
     names = ("cryptography.hazmat.bindings._rust", "fido2.ctap2", "smartcard.System", "ykman.piv", "picodesk.authority", "picodesk.enroll",
-             "picodesk.pgpkeys", "picodesk.ssh", "picodesk.espcard", "picodesk.repair")
+             "picodesk.pgpkeys", "picodesk.ssh", "picodesk.espcard", "picodesk.repair", "picodesk.pending")
     for name in names:
         import_module(name)
     return "ok"

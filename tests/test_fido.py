@@ -191,6 +191,11 @@ def test_seed_backup_and_lock(card, tmp_path):
     assert len(words.split()) == 24 and not recovery.exists() and f.lock_state() == "off"
     f.restore_seed(PIN, words)
     assert f.backup_seed(PIN, recovery) == words
+    recovery.write_text("code d'une autre clé", "utf-8")
+    with pytest.raises(FileExistsError):
+        f.backup_seed(PIN, recovery)
+    assert recovery.read_text("utf-8") == "code d'une autre clé" and f.lock_state() == "off"
+    recovery.unlink()
     assert [c.rp_id for c in f.passkeys(PIN)[0]] == ["a.example"]
 
     key = os.urandom(32)

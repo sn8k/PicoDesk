@@ -20,11 +20,15 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from . import espcard, mnemonic
+from . import espcard, mnemonic, pending
 from .transport import DeviceError
 
 SEED, SEED_LOCKED, CERT, PIN = 0xCC00, 0xCC01, 0xCE00, 0x1080
 SECTOR = 0x1000
+
+
+class WrongCode(DeviceError):
+    """Ce code n'est pas celui du verrou de la clé."""
 
 
 class Files:
@@ -82,7 +86,7 @@ def rebuild(files: Files, chip_key: bytes, serial: bytes, pin: str, code: bytes)
     wrapped = Cipher(algorithms.AES(kenc), modes.CTR(nonce + (2).to_bytes(4, "big"))).decryptor().update(body)
     again = AESGCM(kenc).encrypt(nonce, wrapped, salt)
     if old[0] != 3 or again[:32] != body or again[32:35] != tag:
-        raise DeviceError("Le code gardé par PicoDesk n'est pas celui de cette clé. Rien n'a été écrit.")
+        raise WrongCode("Le code gardé par PicoDesk n'est pas celui de cette clé. Rien n'a été écrit.")
     seed = Cipher(algorithms.AES(root), modes.CBC(salt[:16])).decryptor().update(wrapped)
     public = ec.derive_private_key(int.from_bytes(seed, "big"), ec.SECP256R1()).public_key()
     if x509.load_der_x509_certificate(files.get(CERT)).public_key() != public:
@@ -91,11 +95,21 @@ def rebuild(files: Files, chip_key: bytes, serial: bytes, pin: str, code: bytes)
     files.put(SEED_LOCKED, b"")
 
 
-def repair(recovery: Path, port: str, platform: str, pin: str, passphrase: str, log: Callable[[str], None],
+def _match(recoveries: list[Path], files: Files, *chip) -> tuple[Path, str]:
+    """Répare `files` avec le premier code qui convient, et rend son fichier et ses mots."""
+    for path in recoveries:
+        if code := pending.read(path):
+            try:
+                rebuild(files, *chip, code)
+                return path, mnemonic.encode(code)
+            except WrongCode:
+                pass
+    raise WrongCode("Aucun code gardé par PicoDesk n'est celui de cette clé. Rien n'a été écrit.")
+
+
+def repair(recoveries: list[Path], port: str, platform: str, pin: str, passphrase: str, log: Callable[[str], None],
            progress: Callable[[int], None] = lambda p: None) -> Path:
     """Répare la carte en mode BOOT. Rend la copie faite avant l'écriture : `passphrase` la chiffre, avec le code du verrou dedans."""
-    words = recovery.read_text("utf-8")
-    code = mnemonic.decode(words)
     with espcard.board(port, platform, log, progress) as b:
         flash = b.read()
         zone = next(((at, n) for kind, at, n in espcard.partitions(flash) if kind == 0x40 and at + n <= len(flash)), None)
@@ -103,7 +117,7 @@ def repair(recovery: Path, port: str, platform: str, pin: str, passphrase: str, 
             raise DeviceError("Cette carte ne contient pas de firmware Pico Keys. Rien n'a été écrit.")
         at, n = zone
         files = Files(flash[at:at + n])
-        rebuild(files, b.fuses(0x9C + 32 * 3, 32), b.fuses(0x44, 8), pin, code)
+        recovery, words = _match(recoveries, files, b.fuses(0x9C + 32 * 3, 32), b.fuses(0x44, 8), pin)
         # Tout est vérifié. La copie de la carte part sur le disque avant la première écriture.
         copy = recovery.with_name(time.strftime("avant-reparation-%Y%m%d-%H%M%S.picodesk-carte"))
         info = {"chip": platform, "mac": b.mac, "size": b.size, "saved": int(time.time()), "code": words}

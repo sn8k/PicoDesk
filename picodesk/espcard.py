@@ -11,7 +11,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from cryptography.exceptions import InvalidTag
+from cryptography.exceptions import InvalidSignature, InvalidTag
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa, utils
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .enroll import derive
@@ -41,12 +43,26 @@ def partitions(raw: bytes) -> list[tuple[int, int, int]]:
     return out
 
 
+def _signed(block: bytes, digest: bytes) -> bool:
+    """Vérifie un bloc de signature comme la puce : RSA-3072 PSS, seul type que lisent l'ESP32-S2 et l'ESP32-S3. Les nombres y sont petit-boutistes."""
+    if len(block) != 1216 or block[:2] != b"\xe7\x02" or block[4:36] != digest or zlib.crc32(block[:1196]) != int.from_bytes(block[1196:1200], "little"):
+        return False
+    n, e = int.from_bytes(block[36:420], "little"), int.from_bytes(block[420:424], "little")
+    try:
+        rsa.RSAPublicNumbers(e, n).public_key().verify(block[812:1196][::-1], digest, padding.PSS(padding.MGF1(hashes.SHA256()), 32), utils.Prehashed(hashes.SHA256()))
+    except (InvalidSignature, ValueError):
+        return False
+    return True
+
+
 def signers(part: bytes) -> set[bytes]:
     """Empreintes des clés qui ont signé cette partie d'image (Secure Boot V2). Une partie modifiée après signature n'en a aucune."""
     for o in range(0x1000, len(part), 0x1000):
-        if part[o] == 0xE7 and part[o + 1] in (2, 3) and part[o + 4:o + 36] == hashlib.sha256(part[:o]).digest():
-            blocks = (part[b:b + 1216] for b in range(o, o + 3 * 1216, 1216))
-            return {hashlib.sha256(b[36:812]).digest() for b in blocks if b[:1] == b"\xe7" and zlib.crc32(b[:1196]) == int.from_bytes(b[1196:1200], "little")}
+        blocks = [part[b:b + 1216] for b in range(o, o + 3 * 1216, 1216)]
+        if any(b[:1] == b"\xe7" for b in blocks):
+            digest = hashlib.sha256(part[:o]).digest()
+            if keys := {hashlib.sha256(b[36:812]).digest() for b in blocks if _signed(b, digest)}:
+                return keys
     return set()
 
 

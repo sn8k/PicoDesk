@@ -13,7 +13,7 @@ from PySide6.QtCore import QStandardPaths, QTimer
 from PySide6.QtWidgets import QApplication, QCheckBox, QLineEdit, QMenu, QProgressBar, QTableWidget
 from yubikit.core.otp import modhex_encode
 
-from .. import events, mnemonic, otp
+from .. import events, mnemonic, otp, pending
 from ..fido import (CFG_BUTTON, CFG_EXPIRE, CFG_LOCK_ON, CFG_MCUV, CFG_NORK, CFG_PIN_POLICY, CFG_REVOKE, CRED_PROTECT, PIN_POLICIES, VAULT_ALGOS,
                     Passkey, VaultStore, load_attestation_chain)
 from ..rescue import ITF_KB
@@ -311,8 +311,12 @@ class Backup(FidoPage):
         self.box.addWidget(self.none)
 
     @staticmethod
-    def recovery() -> Path:
-        return store().path.with_name("verrou-temporaire.txt")
+    def base() -> Path:
+        return store().path.parent
+
+    @property
+    def serial(self) -> str:
+        return self.state.info.serial if self.state and self.state.info else ""
 
     def refresh(self) -> None:
         if self.state:
@@ -330,21 +334,26 @@ class Backup(FidoPage):
         self.b_on.setVisible(st == "off")
         self.b_open.setVisible(st == "locked")
         self.b_off.setVisible(st == "open")
-        if st == "locked" and self.recovery().exists():
+        codes = pending.found(self.base(), self.serial) if st == "locked" else []
+        if codes:
             if not safe:
                 return self.broken()
             if confirm(self, "Terminer une sauvegarde interrompue ?", "La dernière sauvegarde s'est arrêtée en route et la clé est restée verrouillée. "
                        "PicoDesk a gardé de quoi la déverrouiller.", "Réparer", danger=False):
                 def job(f, p):
-                    try:
-                        f.unlock(mnemonic.decode(self.recovery().read_text("utf-8")))
-                    except CtapError as e:
-                        if e.code != CtapError.ERR.INVALID_PARAMETER:
-                            raise
-                        return False
-                    f.remove_lock(p)
-                    self.recovery().unlink()
-                    return True
+                    for path, code in [(c, pending.read(c)) for c in codes]:
+                        if not code:
+                            continue
+                        try:
+                            f.unlock(code)
+                        except CtapError as e:
+                            if e.code != CtapError.ERR.INVALID_PARAMETER:
+                                raise
+                            continue
+                        f.remove_lock(p)
+                        path.unlink()
+                        return True
+                    return False
 
                 def ok(done):
                     if not done:
@@ -369,7 +378,8 @@ class Backup(FidoPage):
                 text = "\n".join("   ".join(f"{i + 1:2}. {w[i]:<9}" for i in range(r, 24, 6)) for r in range(6))
                 show_text(self, "Vos 24 mots", text, "Lisez colonne par colonne, dans l'ordre des numéros. PicoDesk n'en garde aucune copie.")
                 self.refresh()
-            self.fido(lambda f, p: f.backup_seed(p, self.recovery()), ok)
+            recovery = pending.new(self.base(), self.serial)
+            self.fido(lambda f, p: f.backup_seed(p, recovery), ok)
 
     def restore(self) -> None:
         r = ask(self, "Restaurer la graine", [("w", "Les 24 mots", "area")], danger=True, ok="Restaurer", typed="REMPLACER", check=self._words("w"),

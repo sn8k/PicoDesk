@@ -23,7 +23,7 @@ from fido2.ctap2.credman import CredentialManagement
 from fido2.ctap2.pin import ClientPin
 from fido2.hid import CAPABILITY, CTAPHID
 
-from . import mnemonic
+from . import mnemonic, pending
 from .transport import AID_FIDO, Card, DeviceError, SwError
 
 VENDOR_CBOR = 0x41
@@ -379,11 +379,7 @@ class Fido:
         if self.lock_state() != "off":
             raise DeviceError("Retirez d'abord le verrou de cette clé.")
         key = os.urandom(32)
-        recovery.parent.mkdir(parents=True, exist_ok=True)
-        with open(recovery, "w", encoding="utf-8") as f:
-            f.write(mnemonic.encode(key))
-            f.flush()
-            os.fsync(f.fileno())
+        pending.write(recovery, mnemonic.encode(key))
         try:
             self.lock(pin, key)
         except (CtapError, SwError):

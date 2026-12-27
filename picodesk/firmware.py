@@ -121,6 +121,8 @@ def flash_uf2(path: Path, drive: Path, platform: str) -> None:
     target = uf2_platform(path)
     if target != platform:
         raise DeviceError(f"Ce firmware vise un {target}, mais la carte est un {platform}.")
+    if (drive, platform) not in bootsel_drives():  # la liste a pu changer depuis le choix, ou contenir une carte d'un autre type
+        raise DeviceError(f"Le lecteur {drive} n'est pas un {platform} en mode BOOTSEL. Rien n'a été écrit.")
     try:
         shutil.copyfile(path, drive / path.name)
     except OSError as e:

@@ -13,7 +13,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QLineEdit, QListWidget, QPlainTextEdit, QProgressBar,
                                QSpinBox)
 
-from .. import APP_NAME, __version__, authority, espcard, firmware, repair
+from .. import APP_NAME, __version__, authority, espcard, firmware, pending, repair
 from ..rescue import (CURVE_SECP256K1, ITF_CCID, ITF_HID, ITF_KB, ITF_WCID, LED_DRIVERS, LED_ORDERS, OPT_DIMM, OPT_LED_STEADY,
                       OPT_NO_POWER_RESET, OPT_VAULT, VENDORS)
 from . import theme, tips
@@ -346,7 +346,7 @@ class Firmware(Page):
         self.targets()
 
     def _mine(self) -> None:
-        self.fix.setVisible(self.esp and Backup.recovery().exists())
+        self.fix.setVisible(self.esp and bool(pending.found(Backup.base())))
         self.mine.setVisible(self.esp and authority.path().exists())
         if self.mine.isHidden():
             self.mine.setChecked(False)
@@ -448,7 +448,7 @@ class Firmware(Page):
     def _copy(self, job, passphrase: str, done: str) -> None:
         port, plat = self.target.currentData(), self.platform.currentText()
         log, progress = self._start(True)
-        self.run(lambda d: job(port, plat, passphrase, log, progress), lambda _: (self.bar.hide(), self.targets()), done,
+        self.run(lambda d: job(port, plat, passphrase, log, progress), lambda _: (self.bar.hide(), self.targets(), self._mine()), done,
                  fail=lambda e: self.bar.hide(), needs_device=False)
 
     def backup(self) -> None:
@@ -480,7 +480,7 @@ class Firmware(Page):
             self._mine()
             show_text(self, "Clé réparée", str(copy), "Rebranchez la clé et essayez une connexion. Si tout fonctionne, supprimez ce fichier : c'est la copie "
                       "d'avant la réparation, chiffrée par votre phrase secrète.")
-        self.run(lambda d: repair.repair(Backup.recovery(), port, plat, r["pin"], r["p"], log, progress), ok, fail=lambda e: self.bar.hide(), needs_device=False)
+        self.run(lambda d: repair.repair(pending.found(Backup.base()), port, plat, r["pin"], r["p"], log, progress), ok, fail=lambda e: self.bar.hide(), needs_device=False)
 
     def restore(self) -> None:
         if self.target.currentData() is None:
@@ -495,9 +495,8 @@ class Firmware(Page):
         if r:
             def job(*a):
                 code = espcard.restore(Path(path), *a).get("code")
-                if code and not Backup.recovery().exists():  # copie d'avant une réparation : la clé a de nouveau besoin de son code
-                    Backup.recovery().parent.mkdir(parents=True, exist_ok=True)
-                    Backup.recovery().write_text(code, "utf-8")
+                if code:  # copie d'avant une réparation : la clé a de nouveau besoin de son code
+                    pending.write(pending.new(Backup.base()), code)
             self._copy(job, r["p"], "Copie restaurée. Rebranchez la carte si elle ne redémarre pas seule.")
 
     def wipe_board(self) -> None:

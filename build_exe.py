@@ -6,12 +6,13 @@
 """
 import hashlib
 import os
-import re
 import shutil
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+
+from installer import install
 
 ROOT = Path(__file__).resolve().parent
 WORK, DIST = ROOT / "build", ROOT / "dist"
@@ -40,16 +41,6 @@ def icon(path: Path) -> None:
     app.quit()
 
 
-def install(lock: Path) -> None:
-    """Installe exactement les versions de requirements-exe.txt. pip refuse un paquet dont l'empreinte diffère."""
-    # esptool n'existe qu'en code source : setuptools passe d'abord, sinon pip en prendrait une version non vérifiée pour le construire.
-    first = WORK / "setuptools.txt"
-    first.write_text(re.search(r"^setuptools==.*?(?=^\S|\Z)", lock.read_text("utf-8"), re.M | re.S)[0], "utf-8")
-    for path in (first, lock):
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-deps", "--no-build-isolation",
-                        "--require-hashes", "-r", str(path)], check=True)
-
-
 def main() -> None:
     if sys.platform != "win32":
         sys.exit("Ce script fabrique un programme Windows : lancez-le sous Windows.")
@@ -61,7 +52,7 @@ def main() -> None:
     WORK.mkdir(exist_ok=True)
 
     step("Installation des composants")
-    install(ROOT / "requirements-exe.txt")
+    install()
 
     step("Fabrication (une à trois minutes)")
     version = PROJECT["version"]

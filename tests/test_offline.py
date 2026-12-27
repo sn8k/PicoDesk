@@ -232,3 +232,57 @@ def test_changelog_is_up_to_date():
     versions = re.findall(r"^## \[(\d+\.\d+\.\d+)\] - \d{4}-\d\d-\d\d$", (root / "CHANGELOG.md").read_text("utf-8"), re.M)
     assert versions[0] == __version__ == tomllib.loads((root / "pyproject.toml").read_text("utf-8"))["project"]["version"]
     assert versions == sorted(set(versions), key=lambda v: tuple(map(int, v.split("."))), reverse=True)
+
+
+def test_endless_replies_are_refused():
+    """Un périphérique qui se fait passer pour une clé ne doit pas pouvoir remplir la mémoire."""
+    import usb.core
+
+    from picodesk.transport import Card, LinkLost
+    reads = []
+
+    class Pipe:
+        def write(self, data, timeout):
+            self.seq = data[6]
+
+        def read(self, size, timeout):
+            reads.append(size)
+            assert len(reads) < 5
+            return struct.pack("<BIBBBH", self.kind, 0xFFFFFFF0, 0, self.seq, 0, 0) + bytes(100)
+    link = UsbLink.__new__(UsbLink)
+    link._usb, link.seq, link.inp = usb, 0, Pipe()
+    link.out = link.inp
+    for kind in (0x80, 0x7F, 0x12):
+        reads.clear()
+        link.inp.kind = kind
+        with pytest.raises(LinkLost, match="trop longue"):
+            link.transmit(b"x")
+        assert len(reads) == 1
+
+    class Chain:
+        def transmit(self, apdu):
+            reads.append(1)
+            assert len(reads) < 5000
+            return self.part + b"\x61\x00"
+    for part in (b"", bytes(256)):
+        reads.clear()
+        c = Card(Chain())
+        c.link.part = part
+        with pytest.raises(LinkLost, match="ne se termine pas"):
+            c.send(0, 0xCB)
+
+
+def test_uf2_goes_to_the_right_board(tmp_path, monkeypatch):
+    from picodesk import firmware
+    fw, drive, other = tmp_path / "f.uf2", tmp_path / "d", tmp_path / "e"
+    fw.write_bytes(next(firmware._blank(0xE48BFF56, 256, lambda p: None, 0, 1)))
+    drive.mkdir()
+    other.mkdir()
+    for drives in ([], [(drive, "RP2350")], [(other, "RP2040")]):
+        monkeypatch.setattr(firmware, "bootsel_drives", lambda d=drives: d)
+        with pytest.raises(DeviceError, match="Rien n'a été écrit"):
+            firmware.flash_uf2(fw, drive, "RP2040")
+        assert not list(drive.iterdir())
+    monkeypatch.setattr(firmware, "bootsel_drives", lambda: [(drive, "RP2040")])
+    firmware.flash_uf2(fw, drive, "RP2040")
+    assert (drive / "f.uf2").read_bytes() == fw.read_bytes()

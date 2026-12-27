@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 
 import pytest
@@ -53,6 +54,12 @@ def test_signatures(signed):
     for at in (0x100, 0x20100):  # chargeur ou application modifiés après la signature
         bad = bytearray(good)
         bad[at] ^= 1
+        assert not espcard.trusted(bytes(bad), {digest})
+    for block in (0x4000, len(raw)):  # signature du chargeur ou de l'application abîmée, avec une somme de contrôle juste
+        bad = bytearray(good)
+        assert bad[block:block + 2] == b"\xe7\x02"
+        bad[block + 900] ^= 1
+        bad[block + 1196:block + 1200] = zlib.crc32(bad[block:block + 1196]).to_bytes(4, "little")
         assert not espcard.trusted(bytes(bad), {digest})
 
 
