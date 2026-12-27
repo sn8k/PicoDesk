@@ -1,5 +1,5 @@
 """Codes gardés pendant une sauvegarde : jamais écrasés, jamais mélangés entre deux clés, lisibles par l'utilisateur seul."""
-import os
+import re
 import subprocess
 import sys
 
@@ -40,7 +40,8 @@ def test_nobody_else_can_read(tmp_path):
         return
     if sys.version_info < (3, 13):
         pytest.skip("Python n'applique ces droits que depuis ses versions récentes")
-    out = subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-Acl -LiteralPath $env:F).Access.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value"],
-                         env=os.environ | {"F": str(p)}, capture_output=True, text=True, timeout=30, check=True).stdout.split()
+    acl = tmp_path / "acl"
+    subprocess.run(["icacls", str(p), "/save", str(acl)], check=True, capture_output=True)
+    who = set(re.findall(r"\(A;[^)]*;([^;)]+)\)", acl.read_text("utf-16-le")))
     me = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, timeout=30, check=True).stdout.strip().split('"')[3]
-    assert me in out and set(out) <= {"S-1-5-18", "S-1-5-32-544", "S-1-3-4", me} and p.read_text() == "x"  # système, administrateurs, propriétaire
+    assert me in who and who <= {"SY", "BA", "OW", me} and p.read_text() == "x"  # système, administrateurs, propriétaire

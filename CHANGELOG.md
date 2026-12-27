@@ -25,6 +25,8 @@ Les fichiers `.bat` ont leur propre numéro de version, indépendant de celui de
   restait alors verrouillée. Les autres comptes du PC ne peuvent plus le lire.
 - **Démarrage sécurisé sur ESP32** : la signature du firmware est vérifiée en entier avant l'écriture. Une signature abîmée passait le contrôle, et la carte
   n'aurait plus démarré.
+- **Restaurer une copie de carte** : une copie dont le contenu n'a pas exactement la taille annoncée est refusée. Préparée par un tiers, elle pouvait
+  remplir la mémoire du PC ou s'écrire en partie seulement.
 - **RP2040 et RP2350** : juste avant la copie, PicoDesk vérifie que le lecteur choisi est bien une carte du type prévu.
 - **USB** : une réponse trop longue ou sans fin est refusée. Un faux périphérique pouvait remplir la mémoire du PC.
 - **Aide et README** : ils ne conseillent plus l'ESP32-S3 pour un usage sérieux, et expliquent ce qu'un voleur peut lire sur un ESP32.

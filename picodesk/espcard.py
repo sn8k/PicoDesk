@@ -21,6 +21,7 @@ from .transport import DeviceError
 
 MAGIC = b"PICODESK-CARTE-1\n"
 TABLE = 0x8000
+MAX_FLASH = 128 << 20  # la plus grande mémoire que connaît esptool
 Log = Callable[[str], None]
 Progress = Callable[[int], None]
 
@@ -202,7 +203,17 @@ def unseal(blob: bytes, passphrase: str) -> tuple[dict, bytes]:
     except (InvalidTag, ValueError) as e:
         raise DeviceError("Phrase secrète incorrecte, ou copie abîmée.") from e
     head, _, body = plain.partition(b"\n")
-    return json.loads(head), zlib.decompress(body)
+    unzip = zlib.decompressobj()
+    try:
+        info = json.loads(head)
+        size = info["size"]
+        # Le contenu doit avoir exactement la taille annoncée : quelques Ko peuvent sinon se décompresser en plusieurs Go.
+        flash = unzip.decompress(body, size + 1) if type(size) is int and 0 < size <= MAX_FLASH else b""
+    except (ValueError, KeyError, TypeError, zlib.error) as e:
+        raise DeviceError("Cette copie de carte est abîmée. Rien n'a été écrit.") from e
+    if not flash or len(flash) != size or not unzip.eof:
+        raise DeviceError("Le contenu de cette copie n'a pas la taille annoncée. Rien n'a été écrit.")
+    return info, flash
 
 
 def backup(path: Path, port: str, platform: str, passphrase: str, log: Log, progress: Progress = lambda p: None) -> None:
@@ -222,6 +233,8 @@ def backup(path: Path, port: str, platform: str, passphrase: str, log: Log, prog
 
 def restore(path: Path, port: str, platform: str, passphrase: str, log: Log, progress: Progress = lambda p: None) -> dict:
     """Rend la description rangée dans la copie."""
+    if path.stat().st_size > MAX_FLASH + (1 << 20):
+        raise DeviceError("Ce fichier est trop gros pour être une copie de carte. Rien n'a été écrit.")
     info, flash = unseal(path.read_bytes(), passphrase)
     if info["chip"] != platform:
         raise DeviceError(f"Cette copie vient d'un {info['chip']}, mais la carte choisie est un {platform}.")

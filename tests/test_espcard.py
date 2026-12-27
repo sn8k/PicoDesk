@@ -64,13 +64,38 @@ def test_signatures(signed):
 
 
 def test_sealed_copy():
-    blob = espcard.seal({"mac": "aa"}, b"secret" * 1000, PHRASE)
-    assert b"secret" not in blob and espcard.unseal(blob, PHRASE) == ({"mac": "aa"}, b"secret" * 1000)
+    info = {"mac": "aa", "size": 6000}
+    blob = espcard.seal(info, b"secret" * 1000, PHRASE)
+    assert b"secret" not in blob and espcard.unseal(blob, PHRASE) == (info, b"secret" * 1000)
     for bad, phrase in ((blob, "autre"), (blob[:-1], PHRASE), (blob[:20] + bytes([blob[20] ^ 1]) + blob[21:], PHRASE), (blob[:18], PHRASE)):
         with pytest.raises(DeviceError, match="incorrecte"):
             espcard.unseal(bad, phrase)
     with pytest.raises(DeviceError, match="pas une copie"):
         espcard.unseal(b"autre chose", PHRASE)
+
+
+def test_copy_has_the_announced_size(tmp_path, monkeypatch):
+    """Une copie préparée par un tiers ne doit ni remplir la mémoire du PC, ni s'écrire si elle ne couvre pas exactement la carte."""
+    import tracemalloc
+    bomb = espcard.seal({"chip": CHIP, "mac": "aa", "size": SIZE}, bytes(64 << 20), PHRASE)
+    assert len(bomb) < 100_000
+    tracemalloc.start()
+    with pytest.raises(DeviceError, match="taille annoncée"):
+        espcard.unseal(bomb, PHRASE)
+    assert tracemalloc.get_traced_memory()[1] < 3 * SIZE
+    tracemalloc.stop()
+    monkeypatch.setattr(espcard, "board", lambda *a, **k: pytest.fail("la carte ne doit pas être ouverte"))
+    f = tmp_path / "copie"
+    for size in (SIZE + 1, SIZE - 1, 0, -1, None, "2", 1 << 40, True):
+        f.write_bytes(espcard.seal({"chip": CHIP, "mac": "aa", "size": size}, bytes(SIZE), PHRASE))
+        with pytest.raises(DeviceError, match="Rien n'a été écrit"):
+            espcard.restore(f, "COM1", CHIP, PHRASE, **quiet)
+    f.write_bytes(espcard.seal([], b"x", PHRASE))
+    with pytest.raises(DeviceError, match="abîmée"):
+        espcard.restore(f, "COM1", CHIP, PHRASE, **quiet)
+    monkeypatch.setattr(espcard, "MAX_FLASH", -(1 << 20))
+    with pytest.raises(DeviceError, match="trop gros"):
+        espcard.restore(f, "COM1", CHIP, PHRASE, **quiet)
 
 
 def test_no_board():
